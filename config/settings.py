@@ -13,11 +13,20 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 import os
 from pathlib import Path
 
-import dj_database_url
-from dotenv import load_dotenv
+from urllib.parse import parse_qs, unquote, urlparse
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
+env_file = BASE_DIR / ".env"
+if env_file.is_file():
+    for line in env_file.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            key, separator, value = line.partition("=")
+            if separator:
+                value = value.strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+                os.environ.setdefault(key.removeprefix("export ").strip(), value)
 
 
 # Quick-start development settings - unsuitable for production
@@ -89,11 +98,40 @@ WSGI_APPLICATION = "config.wsgi.application"
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 
-db_config = dj_database_url.config(
-    default=os.environ.get("DATABASE_URL"),
-    conn_max_age=60,
-    ssl_require=True,
-)
+database_url = os.environ.get("DATABASE_URL")
+if database_url:
+    parsed_database_url = urlparse(database_url)
+    database_engine = {
+        "postgres": "django.db.backends.postgresql",
+        "postgresql": "django.db.backends.postgresql",
+        "mysql": "django.db.backends.mysql",
+        "sqlite": "django.db.backends.sqlite3",
+    }.get(parsed_database_url.scheme)
+    if not database_engine:
+        raise ValueError(f"Unsupported DATABASE_URL scheme: {parsed_database_url.scheme}")
+
+    db_config = {
+        "ENGINE": database_engine,
+        "NAME": unquote(parsed_database_url.path.lstrip("/")),
+        "USER": unquote(parsed_database_url.username or ""),
+        "PASSWORD": unquote(parsed_database_url.password or ""),
+        "HOST": parsed_database_url.hostname or "",
+        "PORT": str(parsed_database_url.port or ""),
+        "CONN_MAX_AGE": 60,
+    }
+    if database_engine == "django.db.backends.sqlite3":
+        db_config["NAME"] = unquote(parsed_database_url.path) or str(BASE_DIR / "db.sqlite3")
+    else:
+        query_options = parse_qs(parsed_database_url.query)
+        db_config["OPTIONS"] = {key: values[-1] for key, values in query_options.items()}
+        if database_engine == "django.db.backends.postgresql":
+            db_config["OPTIONS"].setdefault("sslmode", "require")
+else:
+    db_config = {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": str(BASE_DIR / "db.sqlite3"),
+        "CONN_MAX_AGE": 60,
+    }
 
 if str(db_config.get("PORT")) == "6543":
     db_config["DISABLE_SERVER_SIDE_CURSORS"] = True
